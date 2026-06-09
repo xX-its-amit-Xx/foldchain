@@ -1,0 +1,105 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "foldchain"
+version = "0.1.0"
+description = "Composable orchestration layer for open-source structural-biology drug-discovery pipelines"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "GNU General Public License v3 (GPLv3)"}
+authors = [
+  {name = "Amit Shenoy", email = "shenoy.am@husky.neu.edu"},
+]
+keywords = ["drug-discovery", "structural-biology", "docking", "protein-folding", "pipeline", "orchestration"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+  "Programming Language :: Python :: 3.11",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+  "Topic :: Scientific/Engineering :: Chemistry",
+]
+dependencies = [
+  "pydantic>=2.5",
+  "typer>=0.12",
+  "rich>=13",
+  "fsspec>=2024.1",
+  "s3fs>=2024.1",
+  "docker>=7.0",
+  "pyyaml>=6.0",
+  "biopython>=1.83",
+  "pandas>=2.1",
+  "pyarrow>=15",
+  "requests>=2.31",
+  "click>=8.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8",
+  "pytest-mock>=3.14",
+  "coverage[toml]>=7",
+  "mypy>=1.8",
+  "ruff>=0.3",
+  "types-PyYAML",
+  "types-requests",
+]
+gpu = [
+  "torch>=2.1",
+  "transformers>=4.38",
+  "accelerate>=0.27",
+]
+rdkit = [
+  "rdkit>=2024.3",
+]
+
+[project.urls]
+Homepage = "https://github.com/amitshenoy/foldchain"
+Repository = "https://github.com/amitshenoy/foldchain"
+Documentation = "https://github.com/amitshenoy/foldchain/docs"
+
+[project.scripts]
+foldchain = "foldchain.cli:app"
+
+[project.entry-points."foldchain.stages"]
+esmfold = "foldchain.stages.fold:FoldStage"
+vina = "foldchain.stages.dock:VinaDockStage"
+diffdock = "foldchain.stages.dock:DiffDockStage"
+gnina = "foldchain.stages.rescore:GninaRescoreStage"
+vina_rescore = "foldchain.stages.rescore:VinaRescoreStage"
+ranker = "foldchain.stages.rank:RankStage"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["foldchain*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v --tb=short"
+markers = [
+  "gpu: marks tests as requiring a GPU (deselect with '-m not gpu')",
+  "docker: marks tests as requiring Docker (deselect with '-m not docker')",
+  "integration: marks tests as requiring external services",
+]
+filterwarnings = [
+  "ignore::DeprecationWarning:biopython",
+]
+
+[tool.coverage.run]
+source = ["foldchain"]
+omit = ["tests/*", "docs/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+ignore_missing_imports = true

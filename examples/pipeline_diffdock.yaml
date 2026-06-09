@@ -1,0 +1,80 @@
+# foldchain pipeline: DiffDock GPU backend
+# ==========================================
+# Demonstrates swapping the Vina CPU backend for DiffDock GPU in the same
+# CDK2 virtual screen from pipeline_kinase_screen.yaml.
+#
+# Only the 'dock' stage changes (tool: diffdock, gpu: true).
+# All other stages (fold, rescore, rank) are identical — proving tool
+# interchangeability at the DAG level.
+#
+# Requirements:
+#   - NVIDIA GPU (A100 / RTX 3090 or better recommended)
+#   - Docker with nvidia-container-toolkit
+#   - DiffDock image: docker build -t foldchain/diffdock:latest -f docker/diffdock.Dockerfile .
+#
+# CPU fallback: set gpu: false; DiffDock runs on CPU but is ~20x slower.
+# The foldchain DAG auto-detects GPU availability and logs a warning if it
+# downgrades gpu: true -> false.
+#
+# Expected runtimes (GPU A100):
+#   fold:    <1 s  (stub mode)
+#   dock:    ~30 s per ligand (DiffDock, 20 diffusion steps, 10 samples)
+#   rescore: ~10 s (GNINA CNN)
+#   rank:    <5 s
+
+version: "1.0"
+name: "cdk2-kinase-screen-diffdock"
+description: >
+  Same CDK2 virtual screen as pipeline_kinase_screen.yaml but using
+  DiffDock (GPU) instead of AutoDock Vina as the docking backend.
+
+work_dir: "./foldchain_run/cdk2_diffdock"
+
+storage:
+  backend: local
+  root: "./foldchain_results/cdk2_diffdock"
+
+stages:
+
+  - name: fold
+    tool: esmfold
+    inputs:
+      pdb_path: "./examples/data/1HCK.pdb"
+    params:
+      mode: stub
+
+  - name: dock
+    tool: diffdock          # <-- only change from pipeline_kinase_screen.yaml
+    gpu: true               # request GPU; auto-downgraded to CPU if absent
+    depends_on: [fold]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      ligands: "./examples/data/cdk2_ligands.sdf"
+    params:
+      inference_steps: 20
+      samples_per_complex: 10
+      batch_size: 10
+      # mock: true   # uncomment for CPU testing without DiffDock installed
+
+  - name: rescore
+    tool: gnina
+    gpu: true               # GNINA CNN benefits from GPU; falls back gracefully
+    depends_on: [fold, dock]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      poses: "{{dock.poses_sdf}}"
+    params:
+      cnn_scoring: rescore
+      # mock: true
+
+  - name: rank
+    tool: ranker
+    depends_on: [rescore]
+    inputs:
+      scores: "{{rescore.scores_csv}}"
+    params:
+      top_n: 10
+      score_column: gnina_score
+      aggregate: min
+      output_format: both
+      ascending: true

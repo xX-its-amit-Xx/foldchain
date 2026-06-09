@@ -1,0 +1,66 @@
+# foldchain pipeline: Jupyter notebook integration demo
+# ======================================================
+# Minimal pipeline designed for the docs/cookbook/04_notebook_integration.ipynb
+# notebook. Uses mock mode throughout so it runs without Docker or GPU.
+#
+# From a Jupyter notebook cell:
+#
+#   import foldchain
+#   from foldchain.core.dag import DAGExecutor, load_pipeline
+#
+#   pipeline = load_pipeline("examples/pipeline_notebook_demo.yaml")
+#   executor = DAGExecutor(pipeline)
+#   manifest = executor.run("notebook_run_01")
+#
+#   # Access outputs programmatically
+#   rank_result = manifest.get_stage("rank")
+#   import pandas as pd
+#   df = pd.read_csv(rank_result.outputs["ranked_csv"])
+#   df.head()
+
+version: "1.0"
+name: "notebook-demo"
+description: "Mock pipeline for Jupyter notebook integration demo (no Docker/GPU needed)."
+
+work_dir: "./foldchain_run/notebook_demo"
+
+storage:
+  backend: local
+  root: "./foldchain_results/notebook_demo"
+
+stages:
+
+  - name: fold
+    tool: esmfold
+    inputs:
+      pdb_path: "./examples/data/1HCK.pdb"
+    params:
+      mode: stub
+
+  - name: dock
+    tool: vina
+    depends_on: [fold]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      ligands: "./examples/data/cdk2_ligands.sdf"
+    params:
+      mock: true        # synthetic docking scores, no Docker required
+      num_poses: 5
+
+  - name: rescore
+    tool: gnina
+    depends_on: [fold, dock]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      poses: "{{dock.poses_sdf}}"
+    params:
+      mock: true        # synthetic GNINA scores
+
+  - name: rank
+    tool: ranker
+    depends_on: [rescore]
+    inputs:
+      scores: "{{rescore.scores_csv}}"
+    params:
+      top_n: 10
+      output_format: csv

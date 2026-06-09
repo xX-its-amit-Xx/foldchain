@@ -1,0 +1,97 @@
+# foldchain pipeline: CDK2 virtual screen
+# =========================================
+# Target: CDK2 kinase (PDB 1HCK — apo structure, chain A)
+# Ligands: small focused library of 10 ATP-competitive inhibitors from ChEMBL
+#
+# Workflow:
+#   fold (stub — use downloaded 1HCK.pdb)
+#   -> dock (Vina, CPU, exhaustiveness=16 for production)
+#   -> rescore (GNINA CNN)
+#   -> rank (top-10 by GNINA score, Parquet + CSV)
+#
+# Expected runtimes (CPU only, 8 cores):
+#   fold:    <1 s  (stub mode, PDB already downloaded)
+#   dock:    ~5-15 min per ligand at exhaustiveness=16 (~1-2 h for 10 ligands)
+#   rescore: ~2 min (GNINA rescore only, no MC)
+#   rank:    <5 s
+#
+# GPU (GNINA + DiffDock):
+#   dock:    ~30 s per ligand with DiffDock on A100
+#   rescore: ~10 s with GNINA CNN on GPU
+#
+# To run:
+#   # 1. Download CDK2 structure
+#   wget https://files.rcsb.org/download/1HCK.pdb -O examples/data/1HCK.pdb
+#
+#   # 2. Prepare ligand library (see examples/data/cdk2_ligands.sdf)
+#
+#   # 3. Run pipeline
+#   foldchain run examples/pipeline_kinase_screen.yaml
+#
+# To run with mock tools (no Docker/GPU needed, for demo):
+#   FOLDCHAIN_MOCK_DOCK=1 FOLDCHAIN_MOCK_RESCORE=1 \
+#     foldchain run examples/pipeline_kinase_screen.yaml
+
+version: "1.0"
+name: "cdk2-kinase-virtual-screen"
+description: >
+  End-to-end virtual screen of a focused ligand library against CDK2 kinase
+  (PDB 1HCK). Fold -> Dock (Vina) -> Rescore (GNINA) -> Rank.
+
+work_dir: "./foldchain_run/cdk2_screen"
+
+storage:
+  backend: local
+  root: "./foldchain_results/cdk2_screen"
+
+stages:
+
+  - name: fold
+    tool: esmfold
+    inputs:
+      # Use the downloaded CDK2 crystal structure directly (stub mode).
+      # For de novo folding from sequence, set mode: api and provide sequence.
+      pdb_path: "./examples/data/1HCK.pdb"
+    params:
+      mode: stub   # swap to 'api' to fold from sequence instead
+
+  - name: dock
+    tool: vina
+    depends_on: [fold]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      ligands: "./examples/data/cdk2_ligands.sdf"
+    params:
+      # CDK2 ATP binding pocket centroid (computed from 1HCK Cα atoms)
+      center_x: 9.8
+      center_y: 18.4
+      center_z: 27.2
+      size_x: 22.0
+      size_y: 22.0
+      size_z: 22.0
+      exhaustiveness: 16   # increase for production; 8 is faster for testing
+      num_poses: 9
+      energy_range: 3
+      # mock: true   # uncomment to skip real Vina and use synthetic scores
+
+  - name: rescore
+    tool: gnina
+    depends_on: [fold, dock]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      poses: "{{dock.poses_sdf}}"
+    params:
+      cnn_scoring: rescore   # fast rescore; use 'refinement' for MC minimisation
+      # mock: true
+
+  - name: rank
+    tool: ranker
+    depends_on: [rescore]
+    inputs:
+      scores: "{{rescore.scores_csv}}"
+    params:
+      top_n: 10
+      score_column: gnina_score
+      aggregate: min      # best pose per ligand
+      output_format: both  # csv + parquet
+      ascending: true

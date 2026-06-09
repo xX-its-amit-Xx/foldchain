@@ -1,0 +1,88 @@
+# foldchain pipeline: re-docking validation
+# ==========================================
+# Target: CDK2 / staurosporine co-crystal (PDB 1AQ1)
+# Ligand: staurosporine (ChEMBL ID: CHEMBL2035)
+#
+# Goal: verify docking accuracy by re-docking the co-crystal ligand back
+# into the crystal structure and measuring RMSD to the experimental pose.
+#
+# Expected result (AutoDock Vina, exhaustiveness=32):
+#   Best pose RMSD to crystal: ~1.2–2.0 Å (success threshold: <2 Å)
+#   Best score: ~-10 to -12 kcal/mol
+#
+# Steps:
+#   1. Strip ligand from PDB (receptor only) — done with prepare_receptor
+#   2. Dock staurosporine SMILES into receptor
+#   3. Rescore top poses
+#   4. Rank and compare to crystal coordinates (see cookbook/02_redocking.md)
+#
+# Prepare inputs:
+#   wget https://files.rcsb.org/download/1AQ1.pdb -O examples/data/1AQ1_receptor.pdb
+#   # Remove HETATM (ligand) lines from PDB, keep only ATOM records
+#   grep "^ATOM" examples/data/1AQ1.pdb > examples/data/1AQ1_receptor.pdb
+
+version: "1.0"
+name: "cdk2-staurosporine-redocking"
+description: >
+  Re-dock staurosporine into CDK2 co-crystal structure (PDB 1AQ1) and
+  compare best pose RMSD to experimental coordinates.
+
+work_dir: "./foldchain_run/redocking"
+
+storage:
+  backend: local
+  root: "./foldchain_results/redocking"
+
+stages:
+
+  - name: fold
+    tool: esmfold
+    inputs:
+      # Receptor-only PDB (ligand removed, hydrogens added by prepare_receptor)
+      pdb_path: "./examples/data/1AQ1_receptor.pdb"
+    params:
+      mode: stub
+
+  - name: dock
+    tool: vina
+    depends_on: [fold]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      # Staurosporine SMILES (ChEMBL CHEMBL2035)
+      ligands: "CN1CCN2C(=O)c3[nH]c4ccccc4c3C2=C1/C=C\1/c2ccccc2N/C1=O"
+    params:
+      # ATP binding site centroid from 1AQ1 crystal structure
+      center_x: 8.5
+      center_y: 19.3
+      center_z: 27.8
+      size_x: 20.0
+      size_y: 20.0
+      size_z: 20.0
+      exhaustiveness: 32   # higher for redocking accuracy benchmark
+      num_poses: 20        # sample many poses to find the native-like one
+
+  - name: rescore
+    tool: gnina
+    depends_on: [fold, dock]
+    inputs:
+      receptor: "{{fold.structure_pdb}}"
+      poses: "{{dock.poses_sdf}}"
+    params:
+      cnn_scoring: refinement   # MC minimisation for more accurate poses
+
+  - name: rank
+    tool: ranker
+    depends_on: [rescore]
+    inputs:
+      scores: "{{rescore.scores_csv}}"
+    params:
+      top_n: 20
+      score_column: gnina_score
+      aggregate: min
+      output_format: csv
+      ascending: true
+
+# Post-processing (outside foldchain — see docs/cookbook/02_redocking.md):
+#   python docs/cookbook/rmsd_analysis.py \
+#     --docked foldchain_run/redocking/rank/ranked_ligands.csv \
+#     --crystal examples/data/1AQ1_staurosporine_crystal.sdf
